@@ -2,7 +2,7 @@
 // `mostrarCusto` é true — decidido pelo perfil do usuário na rota), tabela
 // nutricional e rótulo.
 
-import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
+import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import { NOMES_NUTRIENTE, UNIDADES_NUTRIENTE, NUTRIENTES } from "@/lib/calculo/constantes";
 import type { ResultadoCalculoReceita } from "@/lib/receitas/calculo-receita";
 import type { DadosRotulo } from "./montar-rotulo";
@@ -15,6 +15,10 @@ const styles = StyleSheet.create({
   linha: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 2 },
   col: { flex: 2 },
   colDireita: { flex: 1, textAlign: "right" },
+  galeria: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  fotoItem: { width: 90, alignItems: "center" },
+  foto: { width: 80, height: 80, objectFit: "contain", borderWidth: 1, borderColor: "#cccccc" },
+  fotoLegenda: { fontSize: 7, textAlign: "center", marginTop: 2 },
 });
 
 function fmt(n: number | null | undefined, casas = 1) {
@@ -27,11 +31,13 @@ export function FichaTecnicaPdfDocument({
   resultado,
   dados,
   mostrarCusto,
+  fotosIngredientes = [],
 }: {
   nomeReceita: string;
   resultado: ResultadoCalculoReceita;
   dados: DadosRotulo;
   mostrarCusto: boolean;
+  fotosIngredientes?: { nome: string; fotoUrl: string }[];
 }) {
   return (
     <Document>
@@ -75,6 +81,20 @@ export function FichaTecnicaPdfDocument({
             </View>
           ))}
         </View>
+
+        {fotosIngredientes.length > 0 && (
+          <View style={styles.secao}>
+            <Text style={styles.secaoTitulo}>Fotos dos ingredientes</Text>
+            <View style={styles.galeria}>
+              {fotosIngredientes.map((f) => (
+                <View key={f.nome} style={styles.fotoItem}>
+                  <Image src={f.fotoUrl} style={styles.foto} />
+                  <Text style={styles.fotoLegenda}>{f.nome}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
 
         <View style={styles.secao}>
           <Text style={styles.secaoTitulo}>Rótulo</Text>

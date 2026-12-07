@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/prisma";
-import { atualizarIngrediente } from "./actions";
+import { atualizarIngrediente, enviarFotoIngredienteAction } from "./actions";
 import { historicoDoRegistro } from "@/lib/auditoria";
 import { ALERGENICOS_OFICIAIS } from "@/lib/rotulo/constantes";
 import { notFound } from "next/navigation";
+import { ConsultaOpenFoodFacts } from "./ConsultaOpenFoodFacts";
+import { LeituraIA } from "./LeituraIA";
 
 function Campo({
   label,
@@ -34,6 +36,40 @@ function Campo({
   );
 }
 
+function FormularioFoto({
+  titulo,
+  tipo,
+  ingredienteId,
+  urlAtual,
+}: {
+  titulo: string;
+  tipo: "INGREDIENTE" | "ROTULO";
+  ingredienteId: string;
+  urlAtual: string | null;
+}) {
+  const acao = enviarFotoIngredienteAction.bind(null, ingredienteId, tipo);
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">{titulo}</p>
+      {urlAtual ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={urlAtual} alt={titulo} className="h-40 w-full rounded-md border border-neutral-300 object-contain" />
+      ) : (
+        <div className="flex h-40 w-full items-center justify-center rounded-md border border-dashed border-neutral-300 text-xs text-neutral-400">
+          Nenhuma foto enviada
+        </div>
+      )}
+      <form action={acao} className="flex items-center gap-2">
+        <input type="file" name="foto" accept="image/jpeg,image/png" required className="text-xs" />
+        <button type="submit" className="rounded-md border border-neutral-300 px-3 py-1.5 text-xs hover:bg-neutral-50">
+          Enviar
+        </button>
+      </form>
+      <p className="text-xs text-neutral-400">JPG ou PNG, até 8 MB. A foto é comprimida automaticamente ao enviar.</p>
+    </div>
+  );
+}
+
 export default async function EditarIngredientePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ingrediente = await prisma.ingrediente.findUnique({
@@ -47,10 +83,23 @@ export default async function EditarIngredientePage({ params }: { params: Promis
   const acaoComId = atualizarIngrediente.bind(null, id);
   const alergenicosAtuais = new Map(ingrediente.alergenicos.map((a) => [a.alergenico, a.derivado]));
 
+  const origemCadastroLabel: Record<string, string> = {
+    MANUAL: "Cadastro manual",
+    IMPORTADO_TACO: "Importado da TACO",
+    IMPORTADO_OPEN_FOOD_FACTS: "Importado do Open Food Facts",
+  };
+
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-semibold">Editar ingrediente</h1>
-      <form action={acaoComId} className="space-y-8">
+      {ingrediente.origemCadastro !== "MANUAL" && (
+        <p className="rounded-md bg-neutral-100 px-3 py-2 text-xs text-neutral-600">
+          {origemCadastroLabel[ingrediente.origemCadastro]}
+          {ingrediente.origemCadastroFonte ? ` — ${ingrediente.origemCadastroFonte}` : ""}
+          {ingrediente.origemCadastroCodigo ? ` (código ${ingrediente.origemCadastroCodigo})` : ""}
+        </p>
+      )}
+      <form id="form-ingrediente" action={acaoComId} className="space-y-8">
         <section className="rounded-xl border border-neutral-200 bg-white p-5">
           <h2 className="mb-4 text-sm font-semibold text-neutral-500">Dados de compra</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -72,6 +121,11 @@ export default async function EditarIngredientePage({ params }: { params: Promis
             />
             <Campo label="Fornecedor" name="fornecedor" defaultValue={ingrediente.fornecedor} />
           </div>
+        </section>
+
+        <section className="rounded-xl border border-neutral-200 bg-white p-5">
+          <h2 className="mb-4 text-sm font-semibold text-neutral-500">Código de barras</h2>
+          <ConsultaOpenFoodFacts codigoBarrasAtual={ingrediente.codigoBarras} />
         </section>
 
         <section className="rounded-xl border border-neutral-200 bg-white p-5">
@@ -208,6 +262,33 @@ export default async function EditarIngredientePage({ params }: { params: Promis
           Salvar alterações
         </button>
       </form>
+
+      <section className="rounded-xl border border-neutral-200 bg-white p-5">
+        <h2 className="mb-4 text-sm font-semibold text-neutral-500">Fotos</h2>
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+          <FormularioFoto
+            titulo="Foto do ingrediente"
+            tipo="INGREDIENTE"
+            ingredienteId={id}
+            urlAtual={ingrediente.fotoIngredienteUrl}
+          />
+          <FormularioFoto
+            titulo="Foto da tabela nutricional (rótulo)"
+            tipo="ROTULO"
+            ingredienteId={id}
+            urlAtual={ingrediente.fotoRotuloUrl}
+          />
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-neutral-200 bg-white p-5">
+        <h2 className="mb-1 text-sm font-semibold text-neutral-500">Leitura assistida da tabela nutricional (IA)</h2>
+        <p className="mb-4 text-xs text-neutral-400">
+          A leitura é sempre uma sugestão — confira cada campo com a foto ao lado antes de confirmar. Nada é salvo
+          sem essa confirmação explícita.
+        </p>
+        <LeituraIA ingredienteId={id} temFotoRotulo={!!ingrediente.fotoRotuloUrl} fotoRotuloUrl={ingrediente.fotoRotuloUrl} />
+      </section>
 
       <section className="rounded-xl border border-neutral-200 bg-white p-5">
         <h2 className="mb-3 text-sm font-semibold text-neutral-500">Histórico de alterações</h2>

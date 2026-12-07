@@ -41,6 +41,11 @@ export default async function VerReceitaPage({
   const resultado = await calcularReceitaVersao(receita.versaoAtualId);
   const historico = await listarHistoricoVersoes(id);
 
+  const ingredientesComFoto = await prisma.receitaIngrediente.findMany({
+    where: { receitaVersaoId: receita.versaoAtualId, ingrediente: { fotoIngredienteUrl: { not: null } } },
+    include: { ingrediente: { select: { nome: true, fotoIngredienteUrl: true } } },
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -113,6 +118,25 @@ export default async function VerReceitaPage({
             ))}
           </ul>
         </div>
+      )}
+
+      {ingredientesComFoto.length > 0 && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-5">
+          <h2 className="mb-3 text-sm font-semibold text-neutral-500">Fotos dos ingredientes</h2>
+          <div className="flex flex-wrap gap-4">
+            {ingredientesComFoto.map((ri) => (
+              <div key={ri.id} className="w-24 text-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={ri.ingrediente.fotoIngredienteUrl!}
+                  alt={ri.ingrediente.nome}
+                  className="h-24 w-24 rounded-md border border-neutral-200 object-cover"
+                />
+                <p className="mt-1 truncate text-xs text-neutral-500">{ri.ingrediente.nome}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       <section className="rounded-xl border border-neutral-200 bg-white p-5">

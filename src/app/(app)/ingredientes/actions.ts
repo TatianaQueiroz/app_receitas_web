@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { exigirPerfil } from "@/lib/auth";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { validarEAN13 } from "@/lib/codigo-barras/ean13";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -27,6 +28,16 @@ export async function criarIngrediente(formData: FormData) {
     throw new Error("Nome, preço de compra e data do preço são obrigatórios.");
   }
 
+  const codigoBarrasInformado = str(formData, "codigoBarras");
+  let codigoBarras: string | null = null;
+  if (codigoBarrasInformado) {
+    const validacao = validarEAN13(codigoBarrasInformado);
+    if (!validacao.valido) {
+      throw new Error(`Código de barras inválido: ${validacao.motivo}`);
+    }
+    codigoBarras = validacao.codigoNormalizado;
+  }
+
   const ingrediente = await prisma.ingrediente.create({
     data: {
       nome,
@@ -35,7 +46,7 @@ export async function criarIngrediente(formData: FormData) {
       precoCompra,
       dataPreco: new Date(dataPreco),
       fornecedor: str(formData, "fornecedor"),
-      codigoBarras: str(formData, "codigoBarras"),
+      codigoBarras,
       pesoUnidadeG: num(formData, "pesoUnidadeG"),
       densidadeGPorMl: num(formData, "densidadeGPorMl"),
       fatorCorrecao: num(formData, "fatorCorrecao") ?? 1,

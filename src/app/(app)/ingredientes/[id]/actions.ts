@@ -5,6 +5,13 @@ import { exigirPerfil } from "@/lib/auth";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { invalidarReceitasPorIngrediente } from "@/lib/receitas/repositorio";
 import { ALERGENICOS_OFICIAIS } from "@/lib/rotulo/constantes";
+import { validarEAN13 } from "@/lib/codigo-barras/ean13";
+import { comprimirImagem } from "@/lib/storage/comprimir-imagem";
+import { validarArquivoImagem, enviarFoto } from "@/lib/storage/supabase-storage";
+import { consultarOpenFoodFacts, type SugestaoOpenFoodFacts } from "@/lib/externos/open-food-facts";
+import { lerRotuloNaFoto, estimarCustoUsd } from "@/lib/leitura-ia/claude-vision";
+import { sugestaoLeituraIASchema, type SugestaoLeituraIA } from "@/lib/leitura-ia/schema-sugestao";
+import { NUTRIENTES } from "@/lib/calculo/constantes";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -56,6 +63,16 @@ export async function atualizarIngrediente(ingredienteId: string, formData: Form
     (a) => ({ alergenico: a, derivado: formData.get(`alergenico_derivado__${a}`) === "on" }),
   );
 
+  const codigoBarrasInformado = str(formData, "codigoBarras");
+  let codigoBarras: string | null = null;
+  if (codigoBarrasInformado) {
+    const validacao = validarEAN13(codigoBarrasInformado);
+    if (!validacao.valido) {
+      throw new Error(`Código de barras inválido: ${validacao.motivo}`);
+    }
+    codigoBarras = validacao.codigoNormalizado;
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.ingrediente.update({
       where: { id: ingredienteId },
@@ -65,6 +82,7 @@ export async function atualizarIngrediente(ingredienteId: string, formData: Form
         precoCompra: novoPreco ?? atual.precoCompra,
         dataPreco: dataPreco ? new Date(dataPreco) : atual.dataPreco,
         fornecedor: str(formData, "fornecedor"),
+        codigoBarras,
         pesoUnidadeG: num(formData, "pesoUnidadeG"),
         densidadeGPorMl: num(formData, "densidadeGPorMl"),
         fatorCorrecao: num(formData, "fatorCorrecao") ?? 1,
@@ -133,4 +151,201 @@ export async function atualizarIngrediente(ingredienteId: string, formData: Form
 
   revalidatePath("/ingredientes");
   redirect("/ingredientes");
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 3: fotos
+// ---------------------------------------------------------------------------
+
+export type TipoFotoIngrediente = "INGREDIENTE" | "ROTULO";
+
+export async function enviarFotoIngredienteAction(
+  ingredienteId: string,
+  tipo: TipoFotoIngrediente,
+  formData: FormData,
+) {
+  const usuario = await exigirPerfil("ADMINISTRADOR", "EDITOR");
+  const arquivo = formData.get("foto");
+  if (!(arquivo instanceof File) || arquivo.size === 0) {
+    throw new Error("Selecione uma foto (JPG ou PNG) antes de enviar.");
+  }
+
+  validarArquivoImagem(arquivo.type, arquivo.size);
+  const bytesOriginais = Buffer.from(await arquivo.arrayBuffer());
+  const { bytes, contentType, extensao } = await comprimirImagem(bytesOriginais);
+
+  const caminho = `ingredientes/${ingredienteId}/${tipo.toLowerCase()}-${Date.now()}.${extensao}`;
+  const url = await enviarFoto(caminho, bytes, contentType);
+
+  const campo = tipo === "INGREDIENTE" ? "fotoIngredienteUrl" : "fotoRotuloUrl";
+  await prisma.ingrediente.update({ where: { id: ingredienteId }, data: { [campo]: url } });
+
+  await registrarAuditoria({
+    usuarioId: usuario.id,
+    tabela: "ingredientes",
+    registroId: ingredienteId,
+    acao: "editar",
+    campo,
+    valorNovo: url,
+  });
+
+  revalidatePath(`/ingredientes/${ingredienteId}`);
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 3: Open Food Facts (sempre "dado colaborativo, confirmar")
+// ---------------------------------------------------------------------------
+
+export async function consultarOpenFoodFactsAction(codigoBarras: string): Promise<SugestaoOpenFoodFacts> {
+  await exigirPerfil("ADMINISTRADOR", "EDITOR");
+  const validacao = validarEAN13(codigoBarras);
+  if (!validacao.valido) {
+    throw new Error(`Código de barras inválido: ${validacao.motivo}`);
+  }
+  return consultarOpenFoodFacts(validacao.codigoNormalizado);
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 3: leitura assistida da tabela nutricional por IA
+// ---------------------------------------------------------------------------
+
+const LIMITE_LEITURAS_IA_POR_DIA = Number(process.env.LEITURA_IA_LIMITE_DIARIO_POR_USUARIO ?? 20);
+
+export interface ResultadoAcaoLeituraIA {
+  sugestao: SugestaoLeituraIA;
+}
+
+/** Lê a foto do rótulo já enviada (fotoRotuloUrl) com IA e devolve a sugestão — NUNCA salva nada. */
+export async function lerRotuloComIAAction(ingredienteId: string): Promise<ResultadoAcaoLeituraIA> {
+  const usuario = await exigirPerfil("ADMINISTRADOR", "EDITOR");
+  const ingrediente = await prisma.ingrediente.findUniqueOrThrow({ where: { id: ingredienteId } });
+  if (!ingrediente.fotoRotuloUrl) {
+    throw new Error("Envie a foto da tabela nutricional antes de pedir a leitura por IA.");
+  }
+
+  const desde = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const usoHoje = await prisma.leituraRotuloIA.count({ where: { usuarioId: usuario.id, criadoEm: { gte: desde } } });
+  if (usoHoje >= LIMITE_LEITURAS_IA_POR_DIA) {
+    throw new Error(
+      `Limite de ${LIMITE_LEITURAS_IA_POR_DIA} leituras por IA nas últimas 24h atingido para o seu usuário. Tente novamente mais tarde ou peça a um Administrador para ajustar o limite.`,
+    );
+  }
+
+  const respostaFoto = await fetch(ingrediente.fotoRotuloUrl);
+  if (!respostaFoto.ok) throw new Error("Não foi possível baixar a foto da tabela nutricional para leitura.");
+  const bytes = Buffer.from(await respostaFoto.arrayBuffer());
+  const mediaType = respostaFoto.headers.get("content-type")?.includes("png") ? "image/png" : "image/jpeg";
+
+  try {
+    const resultado = await lerRotuloNaFoto(bytes, mediaType);
+    await prisma.leituraRotuloIA.create({
+      data: {
+        usuarioId: usuario.id,
+        ingredienteId,
+        sucesso: true,
+        modeloUsado: resultado.modeloUsado,
+        tokensEntrada: resultado.tokensEntrada,
+        tokensSaida: resultado.tokensSaida,
+        custoUsdEstimado: estimarCustoUsd(resultado.tokensEntrada, resultado.tokensSaida),
+      },
+    });
+    return { sugestao: resultado.sugestao };
+  } catch (erro: any) {
+    await prisma.leituraRotuloIA.create({
+      data: { usuarioId: usuario.id, ingredienteId, sucesso: false, mensagemErro: String(erro?.message ?? erro) },
+    });
+    throw erro;
+  }
+}
+
+export interface ConfirmacaoLeituraIA {
+  nomeProduto?: string | null;
+  nutrientesPor100g: Record<(typeof NUTRIENTES)[number], number | null>;
+  lactoseMgPor100g: number | null;
+  lactose: "CONTEM" | "NAO_CONTEM" | "RISCO_CONTAMINACAO_CRUZADA";
+  gluten: "CONTEM" | "NAO_CONTEM" | "RISCO_CONTAMINACAO_CRUZADA";
+  alergenicos: { alergenico: string; derivado: boolean }[];
+  codigoBarras?: string | null;
+}
+
+/** Salva a leitura por IA DEPOIS da confirmação explícita do usuário. Nunca é chamada automaticamente. */
+export async function confirmarLeituraIAAction(ingredienteId: string, confirmacao: ConfirmacaoLeituraIA) {
+  const usuario = await exigirPerfil("ADMINISTRADOR", "EDITOR");
+  const atual = await prisma.ingrediente.findUniqueOrThrow({
+    where: { id: ingredienteId },
+    include: { nutrientes: true },
+  });
+
+  let codigoBarras: string | null = atual.codigoBarras;
+  if (confirmacao.codigoBarras) {
+    const validacao = validarEAN13(confirmacao.codigoBarras);
+    if (!validacao.valido) {
+      throw new Error(`Código de barras lido é inválido e foi descartado: ${validacao.motivo}`);
+    }
+    codigoBarras = validacao.codigoNormalizado;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.ingrediente.update({
+      where: { id: ingredienteId },
+      data: {
+        nome: confirmacao.nomeProduto || atual.nome,
+        codigoBarras,
+        lactose: confirmacao.lactose,
+        gluten: confirmacao.gluten,
+        nutrientes: {
+          upsert: {
+            create: {
+              ...confirmacao.nutrientesPor100g,
+              lactoseMgPor100g: confirmacao.lactoseMgPor100g,
+              origem: "ROTULO_FOTO_IA",
+              dataConferencia: new Date(),
+              confirmadoPorId: usuario.id,
+            },
+            update: {
+              ...confirmacao.nutrientesPor100g,
+              lactoseMgPor100g: confirmacao.lactoseMgPor100g,
+              origem: "ROTULO_FOTO_IA",
+              dataConferencia: new Date(),
+              confirmadoPorId: usuario.id,
+            },
+          },
+        },
+      },
+    });
+
+    await tx.ingredienteAlergenico.deleteMany({ where: { ingredienteId } });
+    if (confirmacao.alergenicos.length > 0) {
+      await tx.ingredienteAlergenico.createMany({
+        data: confirmacao.alergenicos.map((a) => ({
+          ingredienteId,
+          alergenico: a.alergenico,
+          status: "CONTEM",
+          derivado: a.derivado,
+        })),
+      });
+    }
+
+    await registrarAuditoria(
+      {
+        usuarioId: usuario.id,
+        tabela: "ingrediente_nutrientes",
+        registroId: atual.nutrientes?.id ?? ingredienteId,
+        acao: "editar",
+        campo: "origem",
+        valorAntigo: atual.nutrientes?.origem ?? null,
+        valorNovo: "ROTULO_FOTO_IA (confirmado por " + usuario.name + ")",
+      },
+      tx,
+    );
+  });
+
+  await invalidarReceitasPorIngrediente(
+    ingredienteId,
+    `Dados nutricionais de "${atual.nome}" confirmados a partir de leitura por IA da foto do rótulo`,
+    usuario.id,
+  );
+
+  revalidatePath(`/ingredientes/${ingredienteId}`);
+  revalidatePath("/ingredientes");
 }

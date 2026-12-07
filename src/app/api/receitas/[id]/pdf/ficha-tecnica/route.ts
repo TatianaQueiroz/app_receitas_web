@@ -23,8 +23,17 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const resultado = await calcularReceitaVersao(receita.versaoAtualId);
   const dados = await montarDadosRotulo(receita.versaoAtualId);
 
+  const ingredientesComFoto = await prisma.receitaIngrediente.findMany({
+    where: { receitaVersaoId: receita.versaoAtualId, ingrediente: { fotoIngredienteUrl: { not: null } } },
+    include: { ingrediente: { select: { nome: true, fotoIngredienteUrl: true } } },
+  });
+  const fotosIngredientes = ingredientesComFoto.map((ri) => ({
+    nome: ri.ingrediente.nome,
+    fotoUrl: ri.ingrediente.fotoIngredienteUrl!,
+  }));
+
   const buffer = await renderToBuffer(
-    FichaTecnicaPdfDocument({ nomeReceita: receita.nome, resultado, dados, mostrarCusto }),
+    FichaTecnicaPdfDocument({ nomeReceita: receita.nome, resultado, dados, mostrarCusto, fotosIngredientes }),
   );
 
   return new Response(new Uint8Array(buffer), {
