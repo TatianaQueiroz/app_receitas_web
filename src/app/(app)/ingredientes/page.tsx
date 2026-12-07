@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { exigirUsuarioAutenticado } from "@/lib/auth";
+import { ImportarTacoButton } from "./ImportarTacoButton";
 
 export default async function IngredientesPage() {
+  const usuario = await exigirUsuarioAutenticado();
   const ingredientes = await prisma.ingrediente.findMany({
     where: { ativo: true },
     include: { nutrientes: true },
@@ -12,12 +15,15 @@ export default async function IngredientesPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Ingredientes</h1>
-        <Link
-          href="/ingredientes/novo"
-          className="rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800"
-        >
-          + Novo ingrediente
-        </Link>
+        <div className="flex items-center gap-3">
+          {usuario.perfil === "ADMINISTRADOR" && <ImportarTacoButton />}
+          <Link
+            href="/ingredientes/novo"
+            className="rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+          >
+            + Novo ingrediente
+          </Link>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">

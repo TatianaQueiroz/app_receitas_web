@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { exigirPerfil } from "@/lib/auth";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { validarEAN13 } from "@/lib/codigo-barras/ean13";
+import { importarIngredientesTaco } from "@/lib/importacao-taco/importar";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -109,4 +110,27 @@ export async function atualizarPrecoIngrediente(ingredienteId: string, novoPreco
   });
 
   revalidatePath("/ingredientes");
+}
+
+/** Importa os ingredientes genéricos da TACO (idempotente) — só Administrador. */
+export async function importarTacoAction() {
+  const usuario = await exigirPerfil("ADMINISTRADOR");
+  const resultado = await importarIngredientesTaco(prisma);
+
+  for (const nome of resultado.criados) {
+    const ing = await prisma.ingrediente.findFirst({ where: { nome, origemCadastro: "IMPORTADO_TACO" } });
+    if (ing) {
+      await registrarAuditoria({
+        usuarioId: usuario.id,
+        tabela: "ingredientes",
+        registroId: ing.id,
+        acao: "criar",
+        campo: "origemCadastro",
+        valorNovo: "IMPORTADO_TACO",
+      });
+    }
+  }
+
+  revalidatePath("/ingredientes");
+  return resultado;
 }
