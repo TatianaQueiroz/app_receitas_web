@@ -1,18 +1,58 @@
-# Receitas — Irmãos Kehdi (Etapa 1)
+# Receitas — Irmãos Kehdi (Etapa 1 + Etapa 2)
 
-App web de **custo de produção com perdas** e **tabela nutricional provisória** de receitas, com cadastro de ingredientes, login multiusuário e histórico/auditoria de alterações.
+App web de **custo de produção com perdas**, **tabela nutricional provisória**, **rótulo oficial (PDF)**, **avisos de alergênicos/lactose/glúten automáticos**, **fluxo de aprovação** e **relatórios (PDF/Excel)** de receitas, com cadastro de ingredientes, login multiusuário e histórico/auditoria de alterações.
 
-> ⚠️ Esta é a Etapa 1 (base de dados, cálculo e cadastro). Rótulo/PDF é a Etapa 2. Fotos e leitura de rótulo são a Etapa 3. O modelo de dados já está preparado para as duas, sem necessidade de retrabalho.
+> ⚠️ Etapas 1 e 2 concluídas (base de dados/cálculo/cadastro + rótulo/aprovação/relatórios). Fotos e leitura automática de rótulo de fornecedor ficam para a Etapa 3 — ainda **não iniciada**.
 
 ## Link de teste
 
-**https://app-receitas-web-six.vercel.app**
+**https://app-receitas-web-tawny.vercel.app**
 
 Login do administrador inicial:
 - **E-mail:** `admin@irmaoskehdi.com.br`
 - **Senha provisória:** `TrocarSenha123!`
 
-**Troque essa senha assim que possível.** Hoje a troca de senha ainda não tem uma tela própria (fica para a Etapa 2); por ora, para trocar, peça para eu (ou quem tiver acesso ao banco) atualizar o hash da senha, ou recrie o usuário em "Usuários" com uma senha nova e desative o antigo.
+**Troque essa senha assim que possível.** A troca de senha ainda não tem uma tela própria; por ora, para trocar, peça para eu (ou quem tiver acesso ao banco) atualizar o hash da senha, ou recrie o usuário em "Usuários" com uma senha nova e desative o antigo.
+
+## Como testar a Etapa 2 (rótulo, aprovação e relatórios)
+
+Abaixo estão os 4 casos de teste do briefing da Etapa 2, com o passo a passo para conferir cada um no ambiente de teste (também cobertos por testes automatizados em `src/lib/rotulo/__tests__/briefing-casos-etapa2.test.ts`).
+
+### Caso 1 — bandeja de frios: avisos automáticos corretos
+
+1. Abra uma receita de exemplo próxima desse perfil (alto sódio/gordura saturada, com leite e soja) em **Receitas → ver**, ou crie uma nova com ingredientes assim.
+2. Vá na aba **Rótulo** da receita e confira o Painel de Conformidade e as "Declarações calculadas automaticamente".
+3. Esperado: lupa frontal com **"ALTO EM SÓDIO"** e **"ALTO EM GORDURA SATURADA"**, sem alerta de açúcar; alergênicos citando leite ("contém" + "derivados") e soja ("derivados"); **"CONTÉM LACTOSE"**; **"NÃO CONTÉM GLÚTEN"**.
+4. Aprove a receita (perfil Administrador ou Aprovador) e baixe o **Rótulo oficial (PDF)** para conferir que os mesmos avisos aparecem impressos.
+
+### Caso 2 — ingrediente sem tabela nutricional: rótulo oficial bloqueado
+
+1. Cadastre ou edite um ingrediente **sem preencher os dados nutricionais** (deixe em branco).
+2. Use esse ingrediente em uma receita e abra a aba **Rótulo**.
+3. Esperado: o Painel de Conformidade lista **"Rotulagem nutricional (tabela)"** como item ausente/obrigatório, e os links de **Rótulo oficial (PDF)** ficam bloqueados (aparece "Rótulo oficial (PDF) — bloqueado").
+
+### Caso 3 — editar ingrediente: receita aprovada vira "precisa revisar"
+
+1. Aprove uma receita (status fica **Aprovado**).
+2. Edite o preço ou um dado nutricional de **um ingrediente usado nessa receita** (em **Ingredientes**).
+3. Volte na receita: esperado que o status mude automaticamente para **"Precisa revisar"**.
+
+### Caso 4 — perfil Consulta: só vê aprovados e sem custo
+
+1. Em **Usuários**, crie (ou use) um usuário com perfil **Consulta** (sem marcar "Liberar visualização de custos").
+2. Saia e entre com esse usuário.
+3. Esperado: na lista de **Receitas**, só aparecem receitas com status **Aprovado** (rascunhos/em revisão ficam ocultos); em nenhuma tela aparecem valores de custo.
+
+### Relatórios (PDF/Excel)
+
+- **Ficha técnica (PDF):** na aba Rótulo de qualquer receita, botão "Baixar ficha técnica (PDF)".
+- **Rótulo oficial (PDF):** mesma aba, nos tamanhos A4/A5/A6/10x15 cm (só habilitado quando a Conformidade permite).
+- **Exportar Excel:** botão no topo da lista de **Receitas**, gera uma planilha com todas as receitas e seus dados.
+
+### Configurações usadas pelos cálculos acima
+
+- **Empresa → Dados da empresa:** razão social, CNPJ, endereço e país de origem (usados na identificação do fabricante no rótulo).
+- **Regras legais:** valores de referência (VDR, arredondamento, limites da lupa frontal) usados em todos os cálculos — edite lá se alguma norma mudar, sem precisar mexer no código.
 
 ## Como o app está organizado
 
