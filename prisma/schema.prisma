@@ -1,0 +1,383 @@
+// Schema do banco — Custo e Tabela Nutricional de Receitas (Irmãos Kehdi)
+//
+// Modelo generalizado para qualquer receita (cocção, montagem, mousse, pudim
+// etc.), já preparado para as etapas 2 (rótulo/PDF) e 3 (fotos/leitura de
+// rótulo) sem precisar mudar a estrutura depois.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Usuários e perfis
+// ---------------------------------------------------------------------------
+
+enum Perfil {
+  ADMINISTRADOR
+  // Etapa 2: perfil que pode aprovar rótulos, além do Administrador.
+  APROVADOR
+  EDITOR
+  CONSULTA
+}
+
+model Usuario {
+  id            String    @id @default(cuid())
+  nome          String
+  email         String    @unique
+  senhaHash     String
+  perfil        Perfil    @default(CONSULTA)
+  // Consulta não vê custo por padrão; Administrador pode liberar por usuário.
+  podeVerCusto  Boolean   @default(false)
+  ativo         Boolean   @default(true)
+  criadoEm      DateTime  @default(now())
+  atualizadoEm  DateTime  @updatedAt
+
+  receitaVersoesCriadas  ReceitaVersao[] @relation("CriadoPor")
+  receitaVersoesAprovadas ReceitaVersao[] @relation("AprovadoPor")
+  logsAuditoria          LogAuditoria[]
+
+  @@map("usuarios")
+}
+
+// ---------------------------------------------------------------------------
+// Ingredientes (matérias-primas)
+// ---------------------------------------------------------------------------
+
+enum UnidadeCompra {
+  KG
+  L
+  UNIDADE
+  CAIXA
+}
+
+enum OrigemDadoNutricional {
+  ROTULO_FABRICANTE
+  TACO
+  TBCA
+  USDA
+  MANUAL
+  OUTRA
+}
+
+enum StatusAlergenico {
+  CONTEM
+  NAO_CONTEM
+  RISCO_CONTAMINACAO_CRUZADA
+}
+
+model Ingrediente {
+  id                  String        @id @default(cuid())
+  nome                String
+  categoria           String?
+  unidadeCompra       UnidadeCompra
+  precoCompra         Decimal       @db.Decimal(12, 4)
+  dataPreco           DateTime
+  fornecedor          String?
+  codigoBarras        String?       // EAN-13, opcional
+
+  // Equivalências para converter para gramas (seção "Cadastro de ingredientes")
+  pesoUnidadeG        Decimal?      @db.Decimal(12, 3) // ex.: 1 ovo = X g
+  densidadeGPorMl     Decimal?      @db.Decimal(12, 4) // para converter mL -> g
+
+  // Perdas de limpeza (descascar, aparar, desossar)
+  fatorCorrecao       Decimal       @default(1) @db.Decimal(8, 4)
+  perdaLimpezaPct     Decimal       @default(0) @db.Decimal(6, 4)
+
+  lactose             StatusAlergenico @default(NAO_CONTEM)
+  gluten              StatusAlergenico @default(NAO_CONTEM)
+
+  // Foto do ingrediente/rótulo — modelo previsto, funcionalidade na etapa 3
+  fotoIngredienteUrl  String?
+  fotoRotuloUrl       String?
+
+  ativo               Boolean       @default(true)
+  criadoEm            DateTime      @default(now())
+  atualizadoEm        DateTime      @updatedAt
+
+  nutrientes          IngredienteNutriente?
+  alergenicos         IngredienteAlergenico[]
+  subingredientes     IngredienteSubingrediente[] @relation("Composto")
+  parteDe             IngredienteSubingrediente[] @relation("Componente")
+  historicoPrecos     HistoricoPreco[]
+  receitaIngredientes ReceitaIngrediente[]
+
+  @@map("ingredientes")
+}
+
+// Valores por 100 g ou 100 mL — um registro por ingrediente, com origem e
+// data de conferência por ingrediente (regra de ouro: nunca inventar dado).
+model IngredienteNutriente {
+  id                     String                @id @default(cuid())
+  ingredienteId          String                @unique
+  ingrediente            Ingrediente           @relation(fields: [ingredienteId], references: [id], onDelete: Cascade)
+
+  energiaKcal            Decimal?              @db.Decimal(10, 3)
+  carboidratosG          Decimal?              @db.Decimal(10, 3)
+  acucaresTotaisG        Decimal?              @db.Decimal(10, 3)
+  acucaresAdicionadosG   Decimal?              @db.Decimal(10, 3)
+  proteinaG              Decimal?              @db.Decimal(10, 3)
+  gordurasTotaisG        Decimal?              @db.Decimal(10, 3)
+  gordurasSaturadasG     Decimal?              @db.Decimal(10, 3)
+  gordurasTransG         Decimal?              @db.Decimal(10, 3)
+  fibraG                 Decimal?              @db.Decimal(10, 3)
+  sodioMg                Decimal?              @db.Decimal(10, 3)
+  // Etapa 2: necessário para decidir "CONTÉM LACTOSE" (limite normativo fica
+  // em ConfigLegal, nunca fixo aqui). Preencher só quando lactose=CONTEM ou
+  // RISCO_CONTAMINACAO_CRUZADA no Ingrediente; se lactose=NAO_CONTEM, o
+  // cálculo assume 0 sem precisar deste campo.
+  lactoseMgPor100g       Decimal?              @db.Decimal(10, 3)
+
+  origem                 OrigemDadoNutricional @default(MANUAL)
+  dataConferencia        DateTime?
+
+  @@map("ingrediente_nutrientes")
+}
+
+model IngredienteAlergenico {
+  id             String      @id @default(cuid())
+  ingredienteId  String
+  ingrediente    Ingrediente @relation(fields: [ingredienteId], references: [id], onDelete: Cascade)
+  alergenico     String      // ex.: "leite", "soja", "ovo", "trigo"
+  status         StatusAlergenico @default(CONTEM)
+  // Etapa 2: true quando o ingrediente é um DERIVADO do alergênico (ex.:
+  // "soro de leite" derivado de leite), não o alimento-fonte em si — decide
+  // entre os formatos "CONTÉM X", "CONTÉM DERIVADOS DE X" ou "CONTÉM X E
+  // DERIVADOS" na declaração obrigatória de alergênicos.
+  derivado       Boolean     @default(false)
+
+  @@unique([ingredienteId, alergenico])
+  @@map("ingrediente_alergenicos")
+}
+
+// Lista de sub-ingredientes (ex.: leite condensado tem leite e açúcar)
+model IngredienteSubingrediente {
+  id              String      @id @default(cuid())
+  compostoId      String
+  composto        Ingrediente @relation("Composto", fields: [compostoId], references: [id], onDelete: Cascade)
+  componenteId    String
+  componente      Ingrediente @relation("Componente", fields: [componenteId], references: [id])
+
+  @@unique([compostoId, componenteId])
+  @@map("ingrediente_subingredientes")
+}
+
+model HistoricoPreco {
+  id             String      @id @default(cuid())
+  ingredienteId  String
+  ingrediente    Ingrediente @relation(fields: [ingredienteId], references: [id], onDelete: Cascade)
+  precoCompra    Decimal     @db.Decimal(12, 4)
+  dataPreco      DateTime
+  registradoEm   DateTime    @default(now())
+
+  @@map("historico_precos")
+}
+
+// ---------------------------------------------------------------------------
+// Receitas (com versionamento/histórico/auditoria)
+// ---------------------------------------------------------------------------
+
+enum TipoReceita {
+  COCCAO     // tem perda de processo (cocção, evaporação, quebra)
+  MONTAGEM   // montagem sem cocção (ex.: bandeja de frios), perda zero por padrão
+}
+
+// Etapa 2: decide qual conjunto de limites da lupa frontal usar (Anexo XV da
+// IN 75/2020 + Art. 18 da RDC 429/2020 dão limites diferentes por 100 g de
+// sólido ou por 100 mL de líquido).
+enum TipoFisicoAlimento {
+  SOLIDO
+  LIQUIDO
+}
+
+// Etapa 2: fluxo de aprovação do rótulo por versão da receita.
+enum StatusAprovacaoReceita {
+  RASCUNHO
+  EM_REVISAO
+  APROVADO
+  // Já foi aprovado, mas um ingrediente/preço/regra legal usado por ele
+  // mudou depois — precisa ser conferido de novo antes de voltar a valer
+  // como aprovado (a aprovação anterior fica registrada no histórico).
+  PRECISA_REVISAR
+}
+
+// Etapa 2: decide se a tabela nutricional e as declarações de alergênicos
+// e lactose são obrigatórias (vendido embalado para terceiros) ou
+// voluntárias (fracionado e vendido no próprio estabelecimento) — o app
+// sempre oferece os dois, muda só o que o Painel de Conformidade exige.
+enum TipoComercializacao {
+  EMBALADO_TERCEIROS
+  FRACIONADO_ESTABELECIMENTO
+}
+
+model Receita {
+  id              String          @id @default(cuid())
+  nome            String
+  tipo            TipoReceita
+  ativo           Boolean         @default(true)
+  criadoEm        DateTime        @default(now())
+  atualizadoEm    DateTime        @updatedAt
+
+  versaoAtualId   String?         @unique
+  versaoAtual     ReceitaVersao?  @relation("VersaoAtual", fields: [versaoAtualId], references: [id])
+  versoes         ReceitaVersao[] @relation("Versoes")
+
+  @@map("receitas")
+}
+
+// Cada alteração relevante (ingredientes, rendimento, preços no momento,
+// regras legais aplicadas) gera uma nova versão — nunca sobrescreve a
+// anterior. Permite restaurar versão anterior e ver quem mudou o quê.
+model ReceitaVersao {
+  id                    String    @id @default(cuid())
+  receitaId             String
+  receita               Receita   @relation("Versoes", fields: [receitaId], references: [id], onDelete: Cascade)
+  numeroVersao          Int
+
+  // Controle de edição simultânea (lock otimista): toda escrita checa este
+  // número; se mudou entre o usuário abrir e salvar, é bloqueado o
+  // "sobrescrever" e a tela mostra a diferença.
+  baseadoEmVersaoId     String?
+
+  // Rendimento
+  pesoFinalMedidoG      Decimal?  @db.Decimal(12, 3) // peso final medido do produto pronto
+  perdaProcessoPct      Decimal?  @db.Decimal(6, 4)  // alternativa: % de perda informada
+  numeroPorcoesOuUnidades Int?
+  pesoPorcaoG           Decimal?  @db.Decimal(10, 3) // porção para %VD (IN 75/2020, Anexo V)
+
+  // Custos extras (embalagem, mão de obra, gás, energia)
+  itensExtras           Json?     // [{descricao, valor}]
+  margemLucroPct        Decimal?  @db.Decimal(6, 4)
+  impostosPct           Decimal?  @db.Decimal(6, 4)
+
+  criadoPorId           String
+  criadoPor             Usuario   @relation("CriadoPor", fields: [criadoPorId], references: [id])
+  criadoEm              DateTime  @default(now())
+  comentarioVersao      String?
+
+  // Etapa 2: aprovação do rótulo desta versão.
+  statusAprovacao       StatusAprovacaoReceita @default(RASCUNHO)
+  tipoComercializacao   TipoComercializacao    @default(EMBALADO_TERCEIROS)
+  tipoFisico            TipoFisicoAlimento     @default(SOLIDO)
+  aprovadoPorId         String?
+  aprovadoPor           Usuario?  @relation("AprovadoPor", fields: [aprovadoPorId], references: [id])
+  aprovadoEm            DateTime?
+  // Preenchido quando o status vira PRECISA_REVISAR: o que mudou e disparou.
+  motivoRevisao         String?
+
+  receitaComoAtual      Receita?  @relation("VersaoAtual")
+  ingredientes          ReceitaIngrediente[]
+  rotulo                RotuloTexto?
+
+  @@unique([receitaId, numeroVersao])
+  @@map("receita_versoes")
+}
+
+model ReceitaIngrediente {
+  id                String        @id @default(cuid())
+  receitaVersaoId   String
+  receitaVersao     ReceitaVersao @relation(fields: [receitaVersaoId], references: [id], onDelete: Cascade)
+  ingredienteId     String
+  ingrediente       Ingrediente   @relation(fields: [ingredienteId], references: [id])
+
+  quantidade        Decimal       @db.Decimal(12, 3)
+  unidade           String        // "g" | "kg" | "ml" | "l" | "unidade" — convertido para g no cálculo
+
+  // Retenção de nutrientes neste ingrediente nesta receita (padrão 100%)
+  retencaoNutrientesPct Decimal   @default(100) @db.Decimal(6, 3)
+
+  @@map("receita_ingredientes")
+}
+
+// ---------------------------------------------------------------------------
+// Regras legais centralizadas e versionadas (config_nutricional)
+// ---------------------------------------------------------------------------
+
+model ConfigLegal {
+  id               String    @id @default(cuid())
+  chave            String    @unique
+  valor            String?   // string para não perder precisão; null = "dado ausente"
+  unidade          String?
+  normaReferencia  String    // norma + artigo/anexo de origem
+  dataVerificacao  DateTime?
+  observacao       String?
+  atualizadoPorId  String?
+  atualizadoEm     DateTime  @updatedAt
+
+  @@map("config_legal")
+}
+
+// ---------------------------------------------------------------------------
+// Auditoria genérica
+// ---------------------------------------------------------------------------
+
+model LogAuditoria {
+  id            String   @id @default(cuid())
+  usuarioId     String?
+  usuario       Usuario? @relation(fields: [usuarioId], references: [id])
+  tabela        String   // ex.: "ingredientes", "receita_versoes", "config_legal"
+  registroId    String
+  acao          String   // "criar" | "editar" | "restaurar" | "excluir"
+  campo         String?
+  valorAntigo   String?
+  valorNovo     String?
+  criadoEm      DateTime @default(now())
+
+  @@index([tabela, registroId])
+  @@map("log_auditoria")
+}
+
+// ---------------------------------------------------------------------------
+// Etapa 2: rótulo, dados da empresa e reservas para a etapa 3
+// ---------------------------------------------------------------------------
+
+// Dados cadastrais usados no rótulo (RDC 727/2022: identificação do
+// fabricante/distribuidor). Tabela "singleton" — uma linha só, editável
+// pelo Administrador em Configurações da empresa.
+model DadosEmpresa {
+  id               String    @id @default(cuid())
+  razaoSocial      String?
+  cnpj             String?
+  endereco         String?
+  paisOrigem       String?   @default("Brasil")
+  atualizadoPorId  String?
+  atualizadoEm     DateTime  @updatedAt
+
+  @@map("dados_empresa")
+}
+
+// Textos e campos editáveis do rótulo de uma versão de receita. Os
+// alergênicos e a declaração de glúten/lactose são CALCULADOS a partir dos
+// ingredientes (ver src/lib/rotulo) — não ficam guardados aqui, exceto o
+// texto manual de contaminação cruzada ("pode conter"), que é o único item
+// de alergênicos que depende de julgamento humano (risco de linha/ambiente
+// de produção, não da composição do ingrediente).
+model RotuloTexto {
+  id                    String        @id @default(cuid())
+  receitaVersaoId       String        @unique
+  versao                ReceitaVersao @relation(fields: [receitaVersaoId], references: [id], onDelete: Cascade)
+
+  denominacaoVenda      String?
+  listaIngredientes     String?
+  conteudoLiquido       String?
+  fabricanteInfo        String?
+  instrucoesConservacao String?
+  instrucoesUsoPreparo  String?
+  // Texto manual de "PODE CONTER ..." por risco de contaminação cruzada —
+  // complementa (nunca substitui) os alergênicos calculados automaticamente.
+  podeConterTexto       String?
+  // Lote e validade variam por lote de produção física, não pela receita —
+  // ficam em branco até a impressão do rótulo de um lote específico; não
+  // bloqueiam a aprovação do modelo de rótulo da receita.
+  lote                  String?
+  validade              String?
+
+  criadoEm              DateTime      @default(now())
+  atualizadoEm          DateTime      @updatedAt
+
+  @@map("rotulo_textos")
+}
