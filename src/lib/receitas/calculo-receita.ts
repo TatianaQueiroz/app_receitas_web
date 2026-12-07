@@ -28,6 +28,8 @@ const UNIDADES_PARA_GRAMAS_COMPRA: Record<string, number> = {
 export interface LacunaDado {
   ingrediente: string;
   descricao: string;
+  /** Link direto para a tela onde esse dado é cadastrado, quando existir. */
+  link?: string;
 }
 
 export interface ResultadoCalculoReceita {
@@ -70,7 +72,7 @@ export async function calcularReceitaVersao(receitaVersaoId: string): Promise<Re
       });
     } catch (erro) {
       if (erro instanceof DadoAusenteError) {
-        lacunas.push({ ingrediente: ing.nome, descricao: erro.message });
+        lacunas.push({ ingrediente: ing.nome, descricao: erro.message, link: `/ingredientes/${ing.id}` });
         continue;
       }
       throw erro;
@@ -93,6 +95,7 @@ export async function calcularReceitaVersao(receitaVersaoId: string): Promise<Re
     };
 
     ingredientesNutricional.push({
+      id: ing.id,
       nome: ing.nome,
       gramasLiquidas,
       retencaoNutrientesPct: Number(ri.retencaoNutrientesPct),
@@ -124,7 +127,13 @@ export async function calcularReceitaVersao(receitaVersaoId: string): Promise<Re
   const rendimento = pesoCruTotalG > 0 ? calcularRendimento(pesoCruTotalG, pesoFinalG) : null;
 
   const { totais, camposAusentes } = somarNutrientesReceita(ingredientesNutricional);
-  for (const campo of camposAusentes) lacunas.push({ ingrediente: campo.split(":")[0], descricao: campo });
+  for (const campo of camposAusentes) {
+    lacunas.push({
+      ingrediente: campo.descricao.split(":")[0],
+      descricao: campo.descricao,
+      link: `/ingredientes/${campo.ingredienteId}`,
+    });
+  }
 
   let por100g: TotaisNutrientes | null = null;
   let porPorcao: TotaisNutrientes | null = null;
@@ -139,16 +148,20 @@ export async function calcularReceitaVersao(receitaVersaoId: string): Promise<Re
         const vdr = await buscarVdr();
         percentualVD = calcularPercentualVD(porPorcao, vdr);
       } catch (erro: any) {
-        lacunas.push({ ingrediente: "(regra legal)", descricao: erro.message });
+        lacunas.push({ ingrediente: "(regra legal)", descricao: erro.message, link: "/config-legal" });
       }
     } else {
-      lacunas.push({ ingrediente: "(receita)", descricao: "Porção (g) não cadastrada — necessária para %VD." });
+      lacunas.push({
+        ingrediente: "(receita)",
+        descricao: "Porção (g) não cadastrada — necessária para %VD.",
+        link: `/receitas/${versao.receitaId}/editar`,
+      });
     }
     try {
       const limitesLupa = await buscarLimitesLupa();
       lupaFrontal = avaliarLupaFrontal(por100g, limitesLupa);
     } catch (erro: any) {
-      lacunas.push({ ingrediente: "(regra legal)", descricao: erro.message });
+      lacunas.push({ ingrediente: "(regra legal)", descricao: erro.message, link: "/config-legal" });
     }
   }
 

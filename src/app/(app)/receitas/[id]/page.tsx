@@ -99,7 +99,17 @@ export default async function VerReceitaPage({
           <p className="font-semibold">⚠️ Tabela PROVISÓRIA — dado(s) ausente(s):</p>
           <ul className="mt-1 list-inside list-disc">
             {resultado.lacunas.map((l, i) => (
-              <li key={i}>{l.descricao}</li>
+              <li key={i}>
+                {l.descricao}
+                {l.link && (
+                  <>
+                    {" — "}
+                    <Link href={l.link} className="underline hover:text-amber-900">
+                      cadastrar agora
+                    </Link>
+                  </>
+                )}
+              </li>
             ))}
           </ul>
         </div>

@@ -25,6 +25,7 @@ export class ConfigLegalAusenteError extends Error {
 }
 
 export interface IngredienteNaReceita {
+  id: string;
   nome: string;
   gramasLiquidas: number; // já convertido para gramas, parte comestível (pós fator de correção)
   retencaoNutrientesPct: number; // 0-100, padrão 100
@@ -33,11 +34,17 @@ export interface IngredienteNaReceita {
 
 export type TotaisNutrientes = Record<NutrienteChave, number>;
 
+export interface CampoNutrienteAusente {
+  ingredienteId: string;
+  descricao: string;
+}
+
 /** Lista os nutrientes ausentes (null) de um ingrediente, com nome legível. */
-export function nutrientesAusentes(ing: IngredienteNaReceita): string[] {
-  return NUTRIENTES.filter((n) => ing.nutrientesPor100g[n] == null).map(
-    (n) => `${ing.nome}: ${NOMES_NUTRIENTE[n]}`,
-  );
+export function nutrientesAusentes(ing: IngredienteNaReceita): CampoNutrienteAusente[] {
+  return NUTRIENTES.filter((n) => ing.nutrientesPor100g[n] == null).map((n) => ({
+    ingredienteId: ing.id,
+    descricao: `${ing.nome}: ${NOMES_NUTRIENTE[n]}`,
+  }));
 }
 
 export interface ResultadoSomaNutrientes {
@@ -45,12 +52,12 @@ export interface ResultadoSomaNutrientes {
   /** Quando há lacunas, totais vem null e esta lista descreve o que falta — a
    * tabela deve ser exibida como PROVISÓRIA com a lacuna em destaque, nunca
    * tratar como zero em silêncio. */
-  camposAusentes: string[];
+  camposAusentes: CampoNutrienteAusente[];
 }
 
 /** Soma os nutrientes de todos os ingredientes da receita (peso real, não por 100g ainda). */
 export function somarNutrientesReceita(ingredientes: IngredienteNaReceita[]): ResultadoSomaNutrientes {
-  const faltando: string[] = [];
+  const faltando: CampoNutrienteAusente[] = [];
   for (const ing of ingredientes) {
     faltando.push(...nutrientesAusentes(ing));
   }

@@ -22,6 +22,7 @@ function nutriente(valores: Partial<Record<string, number>>) {
 describe("Caso 1 — bandeja de frios (4 itens, 50g cada)", () => {
   const ingredientes: IngredienteNaReceita[] = [
     {
+      id: "lombo",
       nome: "lombo",
       gramasLiquidas: 50,
       retencaoNutrientesPct: 100,
@@ -36,6 +37,7 @@ describe("Caso 1 — bandeja de frios (4 itens, 50g cada)", () => {
       }),
     },
     {
+      id: "salame",
       nome: "salame",
       gramasLiquidas: 50,
       retencaoNutrientesPct: 100,
@@ -51,6 +53,7 @@ describe("Caso 1 — bandeja de frios (4 itens, 50g cada)", () => {
       }),
     },
     {
+      id: "mortadela",
       nome: "mortadela",
       gramasLiquidas: 50,
       retencaoNutrientesPct: 100,
@@ -66,6 +69,7 @@ describe("Caso 1 — bandeja de frios (4 itens, 50g cada)", () => {
       }),
     },
     {
+      id: "mucarela",
       nome: "muçarela",
       gramasLiquidas: 50,
       retencaoNutrientesPct: 100,
@@ -151,6 +155,7 @@ describe("Caso 4 — ingrediente sem açúcares adicionados: tabela fica PROVIS�
   it("somarNutrientesReceita sinaliza a lacuna em vez de tratar como zero", () => {
     const ingredientes: IngredienteNaReceita[] = [
       {
+        id: "leite",
         nome: "leite",
         gramasLiquidas: 100,
         retencaoNutrientesPct: 100,
@@ -170,7 +175,7 @@ describe("Caso 4 — ingrediente sem açúcares adicionados: tabela fica PROVIS�
     ];
     const { totais, camposAusentes } = somarNutrientesReceita(ingredientes);
     expect(totais).toBeNull();
-    expect(camposAusentes).toContain("leite: Açúcares adicionados");
+    expect(camposAusentes.map((c) => c.descricao)).toContain("leite: Açúcares adicionados");
   });
 });
 
