@@ -1,8 +1,8 @@
-# Receitas — Irmãos Kehdi (Etapa 1 + Etapa 2)
+# Receitas — Irmãos Kehdi (Etapa 1 + Etapa 2 + Etapa 3)
 
-App web de **custo de produção com perdas**, **tabela nutricional provisória**, **rótulo oficial (PDF)**, **avisos de alergênicos/lactose/glúten automáticos**, **fluxo de aprovação** e **relatórios (PDF/Excel)** de receitas, com cadastro de ingredientes, login multiusuário e histórico/auditoria de alterações.
+App web de **custo de produção com perdas**, **tabela nutricional provisória**, **rótulo oficial (PDF)**, **avisos de alergênicos/lactose/glúten automáticos**, **fluxo de aprovação**, **relatórios (PDF/Excel)**, **fotos de ingrediente/rótulo** e **leitura assistida da tabela nutricional por IA** de receitas, com cadastro de ingredientes, login multiusuário e histórico/auditoria de alterações.
 
-> ⚠️ Etapas 1 e 2 concluídas (base de dados/cálculo/cadastro + rótulo/aprovação/relatórios). Fotos e leitura automática de rótulo de fornecedor ficam para a Etapa 3 — ainda **não iniciada**.
+> ⚠️ Etapas 1, 2 e 3 concluídas (base de dados/cálculo/cadastro + rótulo/aprovação/relatórios + fotos/leitura assistida por IA/importação TACO). **Antes de usar a Etapa 3 em produção**, veja "Checklist de go-live" no final deste README.
 
 ## Link de teste
 
@@ -54,6 +54,58 @@ Abaixo estão os 4 casos de teste do briefing da Etapa 2, com o passo a passo pa
 - **Empresa → Dados da empresa:** razão social, CNPJ, endereço e país de origem (usados na identificação do fabricante no rótulo).
 - **Regras legais:** valores de referência (VDR, arredondamento, limites da lupa frontal) usados em todos os cálculos — edite lá se alguma norma mudar, sem precisar mexer no código.
 
+## Como testar a Etapa 3 (fotos e leitura assistida de rótulos)
+
+Abaixo estão os 4 casos de teste do briefing da Etapa 3. Os casos de lógica pura (EAN-13, coerência porção/100g, lacuna da TACO, destaque de baixa confiança) também têm testes automatizados em `src/lib/leitura-ia/__tests__/briefing-casos-etapa3.test.ts`; os que dependem de upload de foto e de uma chamada real à IA precisam do passo a passo manual abaixo.
+
+**Pré-requisito:** as variáveis `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `ANTHROPIC_API_KEY` precisam estar configuradas (ver "Configuração da Etapa 3" logo abaixo). Sem elas, os botões de foto e de "Ler com IA" mostram um erro claro em vez de travar o resto do app.
+
+### Caso 1 — foto do rótulo do salame (393 kcal, porção de 40g): divergência é avisada
+
+1. Em **Ingredientes → editar** um ingrediente, na seção "Leitura assistida da tabela nutricional (IA)", envie uma foto nítida de um rótulo nutricional (pode ser a de um salame, com 393 kcal/100g e porção de 40g, ou qualquer rótulo real à mão) e clique em **Ler com IA**.
+2. A foto enviada fica visível ao lado dos campos lidos.
+3. Esperado: se os valores "por porção" lidos não forem proporcionais aos valores "por 100g" (dentro de uma margem de tolerância), ou se o kcal não bater com a conta de 4 kcal/g (carboidrato/proteína) e 9 kcal/g (gordura), aparece um aviso de divergência — e mesmo assim nada é salvo automaticamente.
+
+### Caso 2 — código de barras EAN-13: válido aceito, dígito trocado recusado
+
+1. No mesmo formulário do ingrediente, no campo **Código de barras**, digite `7898215150138` e salve: esperado **aceito** (dígito verificador correto).
+2. Troque um dígito do meio (ex.: `7898215150148`) e tente salvar: esperado **recusado**, com mensagem pedindo para conferir o código impresso (a leitura do código de barras pela foto, quando usada, é sempre pedida como confirmação — nunca aplicada sozinha).
+
+### Caso 3 — ingrediente importado da TACO sem açúcares adicionados: lacuna sinalizada
+
+1. Em **Ingredientes**, como Administrador, clique em **Importar da TACO** (tabela brasileira de composição de alimentos, 4ª edição, NEPA/UNICAMP — uso livre com citação da fonte; a versão e a fonte ficam gravadas em cada ingrediente importado).
+2. Abra um dos ingredientes importados (ex.: leite, ovo, farinha) e use-o em uma receita.
+3. Esperado: como a TACO não publica "açúcares adicionados" (nem gorduras saturadas/trans para alimentos in natura), esses campos ficam **vazios** (nunca estimados) e aparecem como lacuna na aba Rótulo da receita, com link direto para completar manualmente a partir do rótulo do fornecedor — e o **Rótulo oficial (PDF)** fica bloqueado até isso ser preenchido (mesma regra da Etapa 2, Caso 2).
+
+### Caso 4 — leitura com baixa confiança: nada é salvo sem confirmação
+
+1. Envie uma foto de rótulo desfocada, mal enquadrada ou de difícil leitura e clique em **Ler com IA**.
+2. Esperado: os campos que a IA leu com baixa confiança aparecem destacados (cor de alerta) ao lado da foto, pedindo revisão.
+3. Só depois de revisar e clicar em **Confirmar e salvar** os dados entram no cadastro do ingrediente — marcados com origem "rótulo (foto)", data e usuário que confirmou. Fechar a tela ou não clicar em confirmar não salva nada.
+
+### Consulta opcional ao Open Food Facts
+
+Na mesma tela, informando um código de barras já válido, é possível clicar em **Consultar Open Food Facts** para trazer dados de uma base colaborativa pública (sem custo, sem chave). O resultado aparece sempre identificado como **"dado colaborativo, confirme"** e só é aplicado ao formulário se o usuário clicar em usar — nunca automaticamente.
+
+## Configuração da Etapa 3 (variáveis de ambiente)
+
+Além de `DATABASE_URL` e `AUTH_SECRET` (Etapa 1), a Etapa 3 precisa de três novas variáveis — já documentadas com instruções em `.env.example` — configuradas tanto localmente (`.env`) quanto na Vercel (Project → Settings → Environment Variables):
+
+- **`SUPABASE_URL`** e **`SUPABASE_SERVICE_ROLE_KEY`** — painel do Supabase → Project Settings → API. É necessário criar um **bucket de Storage** (por exemplo `fotos-receitas`) no mesmo projeto Supabase já usado para o banco de dados, antes de testar o upload de fotos. Use a chave **service_role** (nunca a `anon`) — ela só é usada no servidor, nunca enviada ao navegador.
+- **`ANTHROPIC_API_KEY`** — gerada em console.anthropic.com. Usada só no servidor, para a leitura assistida por IA da tabela nutricional.
+
+Variáveis opcionais (também documentadas em `.env.example`, comentadas): modelo de IA usado (`ANTHROPIC_MODEL_VISAO`), limite diário de leituras por usuário (`LEITURA_IA_LIMITE_DIARIO_POR_USUARIO`, padrão 20) e preços da Anthropic por milhão de tokens, caso se queira ver o custo estimado em USD de cada leitura no log interno (sem isso, só a contagem de tokens fica registrada — nenhum custo é inventado/estimado sem essa configuração explícita).
+
+### Importar a base TACO
+
+Com `DATABASE_URL` configurada, rode:
+
+```powershell
+npm run importar:taco
+```
+
+Isso cadastra (ou atualiza, se já existirem) os ingredientes genéricos da TACO incluídos no app (ovos, leite, farinhas, legumes, frutas), sempre com a fonte e a versão gravadas, e nunca sobrepõe um ingrediente que o usuário já tenha editado manualmente.
+
 ## Como o app está organizado
 
 - **Next.js** (site + lógica) publicado na **Vercel** (hospedagem).
@@ -104,3 +156,18 @@ O projeto na Vercel tem uma proteção extra opcional chamada "Vercel Authentica
 ## Ambiente de teste vs. produção
 
 Por enquanto existe apenas **um** ambiente (o link acima), usado como ambiente de teste, com dados de exemplo. Quando o uso em produção começar de fato, recomenda-se criar um segundo projeto na Vercel e um segundo banco no Supabase, exclusivos para produção, mantendo este como teste/homologação permanente.
+
+## Checklist de go-live (revisar antes de usar em produção)
+
+Itens que precisam de decisão/revisão de uma pessoa responsável antes de abrir o app para uso real (não só teste), especialmente por causa das novas funcionalidades da Etapa 3 (fotos, IA, importação de dados externos):
+
+- [ ] **Usuários e perfis:** revisar a lista de usuários cadastrados, remover contas de teste, confirmar que cada pessoa está com o perfil correto (Administrador / Editor / Consulta) e que só quem deveria tem "Liberar visualização de custos" marcado.
+- [ ] **Senha do administrador inicial:** trocar a senha provisória (`TrocarSenha123!`) — ver seção "Link de teste" acima.
+- [ ] **Backup testado:** fazer um backup manual pelo painel do Supabase (Database → Backups) e **testar a restauração** ao menos uma vez antes de confiar nos dados em produção; confirmar o período de retenção do plano contratado.
+- [ ] **Bucket de Storage do Supabase:** confirmar que o bucket de fotos está configurado como privado (ou com acesso controlado, conforme a política da empresa) e não público por engano, já que pode conter fotos de rótulos de fornecedores.
+- [ ] **Chave da Anthropic:** confirmar que `ANTHROPIC_API_KEY` está configurada **só** nas variáveis de ambiente do servidor (nunca em código ou no navegador), e definir um limite de gasto/orçamento na conta Anthropic compatível com o volume esperado de leituras.
+- [ ] **Regras legais conferidas por responsável técnico:** um nutricionista ou responsável técnico deve revisar os valores em **Regras legais** (VDR, arredondamento, limites da lupa frontal) e confirmar que refletem a norma vigente (RDC nº 429/2020 e IN nº 75/2020, ou a que estiver em vigor) antes de qualquer rótulo oficial ser usado comercialmente.
+- [ ] **Leitura por IA é sempre revisão humana:** reforçar com a equipe que toda leitura assistida por foto é uma *sugestão* — nenhum dado de rótulo deve ser usado comercialmente sem a confirmação humana explícita (o app já bloqueia o salvamento automático, mas o processo de trabalho da equipe deve respeitar isso).
+- [ ] **Dados importados da TACO/Open Food Facts:** confirmar com a equipe que ingredientes importados dessas bases são tratados como ponto de partida, não como dado final — especialmente os campos que ficam em branco (açúcares adicionados, gorduras saturadas/trans em alguns itens), que precisam ser completados a partir do rótulo real do fornecedor antes de gerar um rótulo oficial.
+- [ ] **Licença de uso da TACO:** a Tabela Brasileira de Composição de Alimentos (TACO), 4ª edição, NEPA/UNICAMP, é de uso livre mediante citação da fonte — manter essa citação visível onde os dados importados aparecerem (já incluída no campo de origem de cada ingrediente importado).
+- [ ] **Ambiente de produção separado:** criar um segundo projeto Vercel + banco Supabase exclusivos para produção (ver seção anterior), em vez de usar o ambiente de teste para dados reais.
